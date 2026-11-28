@@ -64,11 +64,12 @@ const auth = ah(async (req, res, next) => {
 });
 const status = u => ({ email: u.email, freeLeft: (u.free_used < 1 || (!u.free_done && u.free_hold < Date.now() - HOLD)) ? 1 : 0, credits: u.credits, price: SHEET_PRICE });
 
+const DUMMY_HASH = bcrypt.hashSync('timing-equalizer-not-a-real-password', 10);
 router.post('/register', limit(10, 3600e3), ah(async (req, res) => {
   const email = String(req.body.email || '').toLowerCase().trim(), pw = String(req.body.password || '');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || pw.length < 8 || pw.length > 200) return res.status(400).json({ error: 'Зөв и-мэйл, 8+ тэмдэгт нууц үг оруулна уу' });
   try {
-    const r = await q('INSERT INTO users(email,pass_hash,created_at) VALUES($1,$2,$3) RETURNING *', [email, bcrypt.hashSync(pw, 10), Date.now()]);
+    const r = await q('INSERT INTO users(email,pass_hash,created_at) VALUES($1,$2,$3) RETURNING *', [email, await bcrypt.hash(pw, 10), Date.now()]);
     res.json({ token: sign(r.rows[0]), ...status(r.rows[0]) });
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ error: 'Энэ и-мэйл бүртгэлтэй байна' });
@@ -77,7 +78,8 @@ router.post('/register', limit(10, 3600e3), ah(async (req, res) => {
 }));
 router.post('/login', limit(20, 900e3), ah(async (req, res) => {
   const u = (await q('SELECT * FROM users WHERE email=$1', [String(req.body.email || '').toLowerCase().trim()])).rows[0];
-  if (!u || !bcrypt.compareSync(String(req.body.password || ''), u.pass_hash)) return res.status(401).json({ error: 'И-мэйл эсвэл нууц үг буруу' });
+  const okPw = await bcrypt.compare(String(req.body.password || '').slice(0, 200), u ? u.pass_hash : DUMMY_HASH);
+  if (!u || !okPw) return res.status(401).json({ error: 'И-мэйл эсвэл нууц үг буруу' });
   res.json({ token: sign(u), ...status(u) });
 }));
 router.get('/me', auth, (req, res) => res.json(status(req.user)));
@@ -196,7 +198,7 @@ router.post('/pay/check', auth, ah(async (req, res) => {
 }));
 // QPay callback: query-д итгэхгүй, QPay-аас дахин баталгаажуулна
 router.all('/pay/callback', async (req, res) => { try { await verifyAndActivate(String(req.query.order || '')); } catch {} res.sendStatus(200); });
-if (qpay.MODE === 'mock') router.post('/pay/mock-confirm', auth, ah(async (req, res) => {
+if (qpay.MODE === 'mock' && !(process.env.RENDER || process.env.NODE_ENV === 'production')) router.post('/pay/mock-confirm', auth, ah(async (req, res) => {
   const p = (await q('SELECT * FROM payments WHERE order_no=$1 AND user_id=$2', [String(req.body.orderNo || ''), req.user.id])).rows[0];
   if (!p) return res.status(404).json({ error: 'Олдсонгүй' });
   qpay.mockMarkPaid(p.invoice_id); res.json({ ok: true });

@@ -861,6 +861,9 @@ async function cpConfirmPaid() {
 /* ════════════════════════════════════
    PRODUCTS / SHOP
 ════════════════════════════════════ */
+/* Гаднаас (Google Sheet, хуучин GAS) ирсэн текст/холбоосыг HTML-д оруулахын өмнө цэвэрлэнэ (XSS хамгаалалт) */
+function escH(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function safeHref(u){u=String(u||'').trim();return /^https?:\/\//i.test(u)?u:'';}
 function parseGvizJson(raw){return JSON.parse(raw.replace(/^[^(]+\(/,'').replace(/\);?\s*$/,''));}
 async function loadProducts(){
   ['shopGrid','dashGrid'].forEach(id=>{const g=document.getElementById(id);if(g)g.innerHTML=`<div style="grid-column:1/-1;text-align:center;padding:44px;color:#bbb"><div style="width:32px;height:32px;border:3px solid var(--border);border-top-color:var(--amber);border-radius:50%;animation:spin .8s linear infinite;margin:0 auto 12px"></div><p style="font-size:12px;font-weight:600">Ачааллаж байна...</p></div>`;});
@@ -884,8 +887,8 @@ async function loadProducts(){
   }
 }
 function isFreeP(p){return p.price===0||['free','free-sample'].includes((p.type||'').toLowerCase().trim());}
-function driveDownloadUrl(link){if(!link)return'';const m1=link.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);if(m1)return`https://drive.google.com/uc?export=download&id=${m1[1]}`;const m2=link.match(/[?&]id=([a-zA-Z0-9_-]+)/);if(m2)return`https://drive.google.com/uc?export=download&id=${m2[1]}`;return link;}
-function productImgHTML(p){if(p.img){const fn=p.img.split(',')[0].trim();if(fn){const url=encodeURIComponent(fn).replace(/%2F/gi,'/');return`<img src="${url}" alt="${p.title}" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none';this.nextSibling.style.display='flex'"><span style="display:none;font-size:44px;width:100%;height:100%;align-items:center;justify-content:center">${p.icon}</span>`;}}return`<span style="font-size:44px">${p.icon}</span>`;}
+function driveDownloadUrl(link){if(!link)return'';const m1=link.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);if(m1)return`https://drive.google.com/uc?export=download&id=${m1[1]}`;const m2=link.match(/[?&]id=([a-zA-Z0-9_-]+)/);if(m2)return`https://drive.google.com/uc?export=download&id=${m2[1]}`;return safeHref(link);}
+function productImgHTML(p){if(p.img){const fn=p.img.split(',')[0].trim();if(fn){const url=encodeURIComponent(fn).replace(/%2F/gi,'/');return`<img src="${url}" alt="${escH(p.title)}" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none';this.nextSibling.style.display='flex'"><span style="display:none;font-size:44px;width:100%;height:100%;align-items:center;justify-content:center">${p.icon}</span>`;}}return`<span style="font-size:44px">${p.icon}</span>`;}
 function renderProducts(prods,gridId){
   const grid=document.getElementById(gridId);if(!grid)return;
   if(!prods.length){grid.innerHTML=`<div style="grid-column:1/-1;text-align:center;padding:44px;color:#bbb"><p style="font-size:12px;font-weight:600">Бүтээгдэхүүн олдсонгүй</p></div>`;return;}
@@ -897,8 +900,8 @@ function renderProducts(prods,gridId){
     return`<div class="prod-card" style="${cardBorder}">
       <div class="prod-img" style="overflow:hidden;position:relative">${productImgHTML(p)}<span class="prod-badge" style="${badgeStyle}">${free?'🎁 Үнэгүй':p.cat}</span></div>
       <div class="prod-body">
-        <div class="prod-title" title="${p.desc||p.title}">${p.title}</div>
-        ${p.desc?`<div style="font-size:10px;color:var(--mid);margin-bottom:10px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${p.desc}</div>`:''}
+        <div class="prod-title" title="${escH(p.desc||p.title)}">${escH(p.title)}</div>
+        ${p.desc?`<div style="font-size:10px;color:var(--mid);margin-bottom:10px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${escH(p.desc)}</div>`:''}
         <div class="prod-foot">
           <span class="prod-price" style="${free?'color:#065f46':''}">${free?'🆓 ҮНЭГҮЙ':p.price.toLocaleString()+'₮'}</span>
           <div style="display:flex;gap:5px;align-items:center">${actionBtn}</div>
@@ -911,12 +914,12 @@ function filterShop(cat,btn){document.querySelectorAll('.flt-btn').forEach(b=>b.
 function openPreview(p){
   if(!p)return;const imgs=(p.img||'').split(',').map(s=>s.trim()).filter(Boolean);
   if(!imgs.length){showToast('Жишээ зураг байхгүй','error');return;}
-  const slides=imgs.map((name,i)=>{const url=encodeURIComponent(name).replace(/%2F/gi,'/');return`<div class="preview-slide" style="display:${i===0?'flex':'none'};align-items:center;justify-content:center;width:100%;height:100%"><img src="${url}" alt="${name}" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:10px"></div>`;}).join('');
+  const slides=imgs.map((name,i)=>{const url=encodeURIComponent(name).replace(/%2F/gi,'/');return`<div class="preview-slide" style="display:${i===0?'flex':'none'};align-items:center;justify-content:center;width:100%;height:100%"><img src="${url}" alt="${escH(name)}" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:10px"></div>`;}).join('');
   const dots=imgs.length>1?`<div style="display:flex;gap:5px;justify-content:center;margin-top:10px">${imgs.map((_,i)=>`<button onclick="previewGoTo(${i})" id="pdot${i}" style="width:7px;height:7px;border-radius:50%;border:none;cursor:pointer;background:${i===0?'var(--amber)':'#ddd'};padding:0;transition:all .2s"></button>`).join('')}</div>`:'';
   const nav=imgs.length>1?`<button onclick="previewNav(-1)" style="position:absolute;left:7px;top:50%;transform:translateY(-50%);background:rgba(0,0,0,.4);color:#fff;border:none;border-radius:50%;width:34px;height:34px;font-size:17px;cursor:pointer;z-index:2">‹</button><button onclick="previewNav(1)" style="position:absolute;right:7px;top:50%;transform:translateY(-50%);background:rgba(0,0,0,.4);color:#fff;border:none;border-radius:50%;width:34px;height:34px;font-size:17px;cursor:pointer;z-index:2">›</button>`:'';
   document.getElementById('previewModalBody').innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px">
-      <div><div style="font-size:15px;font-weight:800">${p.title}</div><div style="font-size:11px;color:var(--mid);margin-top:3px">${p.desc||''}</div></div>
+      <div><div style="font-size:15px;font-weight:800">${escH(p.title)}</div><div style="font-size:11px;color:var(--mid);margin-top:3px">${escH(p.desc||'')}</div></div>
       <button onclick="closePreviewModal()" style="background:#f5f5f5;border:none;border-radius:50%;width:30px;height:30px;font-size:14px;cursor:pointer;flex-shrink:0;margin-left:10px">✕</button>
     </div>
     <div style="position:relative;background:#f5ede0;border-radius:14px;height:380px;overflow:hidden;display:flex;align-items:center;justify-content:center">
@@ -935,7 +938,7 @@ function closePreviewModal(){document.getElementById('previewModal').classList.a
 
 /* ── CART & PAY ── */
 function addToCart(id){const p=allProducts.find(x=>x.id===id);if(!p)return;if(isFreeP(p)){const dl=driveDownloadUrl(p.link);if(dl)window.open(dl,'_blank','noopener');else showToast('Татах холбоос байхгүй','error');return;}if(cartItems.find(x=>x.id===id)){showToast('Аль хэдийн сагсанд байна','error');return;}cartItems.push(p);document.getElementById('cartBadge').textContent=cartItems.length;showToast(`"${p.title}" сагсанд нэмэгдлээ`,'success');}
-function openCart(){if(!cartItems.length){showToast('Сагс хоосон байна','error');return;}const total=cartItems.reduce((s,p)=>s+p.price,0);document.getElementById('payAmount').textContent=total.toLocaleString()+'₮';document.getElementById('payItemList').innerHTML=cartItems.map(p=>`• ${p.title} — ${p.price===0?'Үнэгүй':p.price.toLocaleString()+'₮'}`).join('<br>');document.getElementById('payEmail').value=currentUser;goToStep1();document.getElementById('payModal').classList.remove('hidden');}
+function openCart(){if(!cartItems.length){showToast('Сагс хоосон байна','error');return;}const total=cartItems.reduce((s,p)=>s+p.price,0);document.getElementById('payAmount').textContent=total.toLocaleString()+'₮';document.getElementById('payItemList').innerHTML=cartItems.map(p=>`• ${escH(p.title)} — ${p.price===0?'Үнэгүй':p.price.toLocaleString()+'₮'}`).join('<br>');document.getElementById('payEmail').value=currentUser;goToStep1();document.getElementById('payModal').classList.remove('hidden');}
 function goToStep1(){['payStep1','payStep2','payStep3'].forEach((id,i)=>document.getElementById(id).style.display=i===0?'':'none');}
 function goToStep2(){['payStep1','payStep2','payStep3'].forEach((id,i)=>document.getElementById(id).style.display=i===1?'':'none');}
 function closePayment(){document.getElementById('payModal').classList.add('hidden');goToStep1();}
@@ -970,7 +973,7 @@ async function loadLibrary(){
     try{const r2=await fetch(GAS_URL+'?action=getApproved&email='+encodeURIComponent(currentUser));const old=await r2.json();if(Array.isArray(old)){const seen=new Set(data.map(x=>x.link));old.forEach(x=>{if(!seen.has(x.link)){seen.add(x.link);data.push(x);}});}}catch(e){}
     if(!data||!data.length){grid.innerHTML=`<div style="grid-column:1/-1;text-align:center;padding:56px;color:#bbb"><div style="font-size:44px;margin-bottom:12px">📭</div><p style="font-size:13px;font-weight:600">Баталгаажсан захиалга байхгүй байна.</p><button class="btn-p" style="margin-top:18px" onclick="showSec('shop')">Сургалтын материалт очих</button></div>`;return;}
     status.style.display='block';status.textContent=`✅ ${data.length} файл таны санд байна`;
-    grid.innerHTML=data.map(item=>`<div class="prod-card" style="border:2px solid #d1fae5"><div class="prod-img" style="background:#f0fdf4"><span style="font-size:44px">📄</span><span class="prod-badge" style="background:#d1fae5;color:#065f46">Баталгаажсан</span></div><div class="prod-body"><div class="prod-title">${item.title}</div><div style="font-size:10px;color:#999;margin-bottom:10px">📅 ${item.date}</div><a href="${item.link}" target="_blank" rel="noopener" style="display:block;text-align:center;background:var(--green);color:#fff;padding:9px;border-radius:11px;font-size:12px;font-weight:700;text-decoration:none">⬇ Татаж авах</a></div></div>`).join('');
+    grid.innerHTML=data.map(item=>`<div class="prod-card" style="border:2px solid #d1fae5"><div class="prod-img" style="background:#f0fdf4"><span style="font-size:44px">📄</span><span class="prod-badge" style="background:#d1fae5;color:#065f46">Баталгаажсан</span></div><div class="prod-body"><div class="prod-title">${escH(item.title)}</div><div style="font-size:10px;color:#999;margin-bottom:10px">📅 ${escH(item.date)}</div><a href="${escH(safeHref(item.link))}" target="_blank" rel="noopener" style="display:block;text-align:center;background:var(--green);color:#fff;padding:9px;border-radius:11px;font-size:12px;font-weight:700;text-decoration:none">⬇ Татаж авах</a></div></div>`).join('');
   }catch(e){grid.innerHTML=`<div style="grid-column:1/-1;text-align:center;padding:56px;color:#bbb"><p style="font-size:12px;font-weight:600">Мэдээлэл татахад алдаа гарлаа.</p></div>`;}
 }
 

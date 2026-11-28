@@ -40,12 +40,14 @@ module.exports = function mount(ctx) {
     const raw = Array.isArray(req.body.items) ? req.body.items.slice(0, 30) : [];
     if (!raw.length) return res.status(400).json({ error: 'Сагс хоосон байна.' });
     const cat = await catalog(), items = []; let unverified = false;
+    // Үнийн жагсаалт уншигдаагүй үед клиентийн илгээсэн үнэд ИТГЭХГҮЙ (өмнө нь unverified гэж хүлээж авдаг байсан)
+    if (!cat) return res.status(503).json({ error: 'Бүтээгдэхүүний үнийн жагсаалт түр уншигдсангүй. Түр хүлээгээд дахин оролдоно уу.' });
     for (const it of raw) {
       const title = t(it && it.title, 200); if (!title) continue;
       if (cat) {
         const f = cat.find(c => c.title === title);
         if (!f) return res.status(400).json({ error: 'Бүтээгдэхүүн олдсонгүй: ' + title + '. Хуудсаа шинэчлээд дахин оролдоно уу.' });
-        if (f.price > 0) items.push({ title: f.title, price: Math.round(f.price), link: f.link });
+        if (f.price > 0) items.push({ title: f.title, price: Math.round(f.price), link: /^https:\/\//i.test(f.link) ? f.link.slice(0, 500) : '' });
       } else {
         unverified = true;
         const price = Math.round(Number(it.price)); if (!(price > 0 && price <= 1000000)) continue;

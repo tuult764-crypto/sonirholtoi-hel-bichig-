@@ -1468,3 +1468,9 @@ footer {
  .student-today .today-body { grid-template-columns:1fr; }
  .student-today .today-body .kd-art,.student-today .today-body .art-tile { max-width:130px; }
 }
+
+/* ── Хандалт (a11y): хөдөлгөөн багасгах сонголт, гарын навигацийн фокус ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+:where(a, button, input, select, textarea, [tabindex]):focus-visible { outline: 3px solid #b8763f; outline-offset: 2px; }

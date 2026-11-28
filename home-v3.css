@@ -370,3 +370,13 @@ main:has(> .home-v3.active) { max-width: none; padding: 0; }
 /* Анирын тэмдэглэлийн кирилл бичвэрт кирилл дэмждэг фонт ашиглана. */
 .diary-page-right p,.diary-entry-body{font-family:'Noto Sans',Nunito,system-ui,sans-serif!important;font-size:clamp(15px,1.35vw,18px)!important;line-height:1.85!important;letter-spacing:0!important;white-space:normal;overflow-wrap:anywhere}
 .diary-entry-body{white-space:pre-wrap;}
+
+/* ── Навигац: өргөн дэлгэц дээр цэс брэнд/баруун хэсэгтэй давхцахаас сэргийлэх ── */
+@media (min-width: 1181px) {
+  nav .nav-links { gap: 4px; justify-content: safe center; }
+  nav .nav-btn { flex: 0 1 auto; min-width: 0; max-width: 7.6em; white-space: normal; text-align: center; padding: 8px clamp(4px, .55vw, 10px); font-size: clamp(12px, .92vw, 14px); }
+  nav .nav-search { width: clamp(120px, 11vw, 200px); flex: none; }
+  nav .brand { font-size: clamp(19px, 1.7vw, 24px); }
+  nav .nav-right { flex: none; }
+  nav .nav-right > * { flex: none; }
+}

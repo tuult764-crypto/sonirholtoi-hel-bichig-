@@ -38,6 +38,28 @@ ${sheetshop.ddl}`);
 }
 const app = express();
 app.set('trust proxy', 1);
+app.disable('x-powered-by');
+// Аюулгүй байдлын header. (Хуудсанд inline onclick/script олон тул script-src-г одоохондоо хязгаарлаагүй;
+// object/base/frame/form-ийг хаасан.)
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+    'Content-Security-Policy': "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+  });
+  if (SECURE) res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  next();
+});
+// CSRF-ийн нэмэлт хамгаалалт: өөр домэйнээс (Origin) ирсэн өөрчлөх хүсэлтийг татгалзана.
+// QPay callback зэрэг сервер хоорондын хүсэлтэд Origin байхгүй тул нөлөөлөхгүй.
+app.use('/api', (req, res, next) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+  const o = req.headers.origin; if (!o) return next();
+  try { if (new URL(o).host === req.get('host')) return next(); } catch {}
+  res.status(403).json({ error: 'Хүсэлтийн эх сурвалж буруу байна.' });
+});
 // Нууц файлуудыг (код, тохиргоо, өгөгдөл) нийтэд нээхгүй
 const DENY = /^\/(server\.js|server-code\.txt|qpay\.js|bagsh-app\.js|bagsh-qpay\.js|sheetshop-api\.js|worksheet\.js|package(-lock)?\.json|\.env.*|env\.(example|integrated\.example)|\.git.*|netlify.*|readme\.md|.*-MN\.(txt|md)|literature_db\.txt|node_modules.*|.*\.xlsx)$/i;
 app.use((req, res, next) => { let p = ''; try { p = decodeURIComponent(req.path); } catch { return res.status(400).end(); } DENY.test(p) ? res.status(404).end() : next(); });
@@ -49,7 +71,14 @@ app.use('/api', (req, res, next) => (ready || req.path === '/lesson-plan') ? nex
 const bagsh = require('./bagsh-app');
 app.use('/api/worksheet', bagsh.router);
 app.get(['/bagsh', '/bagsh/'], (req, res) => res.sendFile(path.join(__dirname, 'bagsh-index.html')));
-app.get(['/bagsh/admin', '/bagsh/admin.html', '/bagsh-admin'], (req, res) => res.sendFile(path.join(__dirname, 'bagsh-admin.html')));
+app.get(['/bagsh/admin', '/bagsh/admin.html', '/bagsh-admin'], (req, res) => { res.set('X-Robots-Tag', 'noindex, nofollow'); res.sendFile(path.join(__dirname, 'bagsh-admin.html')); });
+// SEO: robots.txt, sitemap.xml (PUBLIC_URL тохируулсан бол түүгээр, үгүй бол хүсэлтийн host-оор)
+const siteBase = req => (process.env.PUBLIC_URL ? String(process.env.PUBLIC_URL).replace(/\/+$/, '') : `${req.protocol}://${req.get('host')}`);
+app.get('/robots.txt', (req, res) => res.type('text/plain').send(`User-agent: *\nDisallow: /admin\nDisallow: /bagsh-admin\nDisallow: /bagsh/admin\nDisallow: /api/\nAllow: /\n\nSitemap: ${siteBase(req)}/sitemap.xml\n`));
+app.get('/sitemap.xml', (req, res) => {
+  const b = siteBase(req), urls = ['/', '/materials.html', '/bagsh/'];
+  res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url><loc>${b}${u}</loc></url>`).join('\n')}\n</urlset>\n`);
+});
 app.get('/bagsh/pay-qr.jpg', (req, res) => res.redirect(302, '/qr.png'));
 const ah = fn => (req, res, next) => fn(req, res, next).catch(e => { console.error(req.path, e.message); if (!res.headersSent) res.status(500).json({ error: req.path.startsWith('/api/admin/') ? 'Серверийн алдаа: ' + e.message : 'Серверийн алдаа' }); });
 const hits = new Map();
@@ -67,6 +96,7 @@ const pub = u => ({
 const login = (res, u) => res.cookie('sid', jwt.sign({ uid: u.id }, JWT_SECRET, { expiresIn: '60d' }), { httpOnly: true, sameSite: 'lax', secure: SECURE, maxAge: 60 * 864e5 });
 async function userOf(req) { try { return (await q('SELECT * FROM shop_users WHERE id=$1', [jwt.verify(cookies(req).sid, JWT_SECRET).uid])).rows[0] || null; } catch { return null; } }
 const need = ah(async (req, res, next) => { req.user = await userOf(req); req.user ? next() : res.status(401).json({ error: 'Нэвтэрнэ үү' }); });
+const DUMMY_HASH = bcrypt.hashSync('timing-equalizer-not-a-real-password', 10);
 app.post('/api/auth/register', limit(10, 3600e3), ah(async (req, res) => {
   const email = String(req.body.email || '').toLowerCase().trim();
   const pw = String(req.body.password || '');
@@ -81,7 +111,7 @@ app.post('/api/auth/register', limit(10, 3600e3), ah(async (req, res) => {
   if (characterId && !allowedCharacters.includes(characterId)) return res.status(400).json({ error: 'Сонгосон найзын мэдээлэл буруу байна. Дахин сонгоно уу.' });
   try {
     const u = (await q('INSERT INTO shop_users(email,name,pass_hash,created_at,character_id,avatar_seed,avatar_style) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-      [email, name, bcrypt.hashSync(pw, 10), Date.now(), characterId || null, avatarSeed || null, avatarStyle || null])).rows[0];
+      [email, name, await bcrypt.hash(pw, 10), Date.now(), characterId || null, avatarSeed || null, avatarStyle || null])).rows[0];
     login(res, u);
     res.status(201).json({ user: pub(u) });
   } catch (e) {
@@ -91,7 +121,9 @@ app.post('/api/auth/register', limit(10, 3600e3), ah(async (req, res) => {
 }));
 app.post('/api/auth/login', limit(20, 900e3), ah(async (req, res) => {
   const u = (await q('SELECT * FROM shop_users WHERE email=$1', [String(req.body.email || '').toLowerCase().trim()])).rows[0];
-  if (!u || !bcrypt.compareSync(String(req.body.password || ''), u.pass_hash)) return res.status(401).json({ error: 'И-мэйл эсвэл нууц үг буруу' });
+  // Бүртгэлгүй и-мэйлд ч bcrypt харьцуулж, хариултын хугацаагаар и-мэйл илрүүлэхээс сэргийлнэ
+  const okPw = await bcrypt.compare(String(req.body.password || '').slice(0, 200), u ? u.pass_hash : DUMMY_HASH);
+  if (!u || !okPw) return res.status(401).json({ error: 'И-мэйл эсвэл нууц үг буруу' });
   login(res, u); res.json({ user: pub(u) });
 }));
 app.post('/api/auth/logout', (req, res) => { res.clearCookie('sid'); res.json({ ok: true }); });
@@ -181,7 +213,7 @@ const adminAuth = (req, res, next) => {
   next();
 };
 const A = [limit(120, 900e3), adminAuth];
-app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'admin.html')));
+app.get('/admin', (req, res) => { res.set('X-Robots-Tag', 'noindex, nofollow'); res.sendFile(path.join(__dirname, 'admin.html')); });
 app.get('/api/admin/pending', ...A, ah(async (req, res) => res.json((await q(`SELECT p.order_no "orderNo", p.amount, p.created_at "createdAt", u.email, m.title FROM shop_payments p JOIN shop_users u ON u.id=p.user_id JOIN shop_materials m ON m.id=p.material_id WHERE p.status='pending' AND p.invoice_id LIKE 'MANUAL-%' ORDER BY p.created_at DESC LIMIT 100`)).rows)));
 app.post('/api/admin/confirm', ...A, ah(async (req, res) => {
   const o = String(req.body.orderNo || ''), ref = String(req.body.bankReference || '').trim().slice(0, 120);
@@ -483,7 +515,15 @@ async function reviewPlan(info, images, draft) {
     return { plan: out.plan, notes: Array.isArray(out.reviewNotes) ? out.reviewNotes : [], unsure: Array.isArray(out.unsure) ? out.unsure : [], usage: d.usage || {} };
   } catch (e) { console.error('lesson review:', e.message); return null; } finally { clearTimeout(timer); }
 }
-app.post('/api/lesson-plan', limit(30, 3600e3), express.json({ limit: '25mb' }), ah(async (req, res) => {
+// Нэг хэрэглэгч зэрэг олон AI хүсэлт илгээж зардал/эрх давуулахаас сэргийлж, эхлээд нэвтрэлт шалгаад дараа нь том биеийг уншина
+const lessonBusy = new Set();
+const ubDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ulaanbaatar' });
+app.post('/api/lesson-plan', limit(30, 3600e3), need, express.json({ limit: '25mb' }), ah(async (req, res) => {
+  if (lessonBusy.has(req.user.id)) return res.status(429).json({ error: 'Өмнөх хүсэлт боловсруулагдаж байна. Дуустал хүлээнэ үү.' });
+  lessonBusy.add(req.user.id);
+  try { await lessonPlanRun(req, res); } finally { lessonBusy.delete(req.user.id); }
+}));
+async function lessonPlanRun(req, res) {
   if (!process.env.OPENAI_API_KEY) return res.status(503).json({ error: 'AI хараахан тохируулагдаагүй байна (OPENAI_API_KEY).' });
   const b = req.body || {}, t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
   const images = (Array.isArray(b.images) ? b.images : []).slice(0, 10), text = t(b.text, 12000);
@@ -491,11 +531,20 @@ app.post('/api/lesson-plan', limit(30, 3600e3), express.json({ limit: '25mb' }),
   if (!images.length && text.length < 30) return res.status(400).json({ error: 'Сурах бичгийн зураг эсвэл эхийг оруулна уу' });
   const minutes = Math.max(10, Math.min(240, parseInt(b.minutes) || 40));
   const inp = { grade: t(b.grade, 30), subject: t(b.subject, 60), lessonTopic: t(b.lessonTopic, 250), unitTopic: t(b.unitTopic, 200), method: t(b.method, 300), minutes };
-  const user = await userOf(req); if (!user) return res.status(401).json({ error: 'Ээлжит хичээл боловсруулахын тулд и-мэйлээр нэвтэрнэ үү.' });
+  const user = req.user;
   const sourcePages = images.length ? images.length : Math.max(1, Math.min(10, parseInt(b.sourcePages) || 1));
   const access = await currentLessonPackage(user.id); if (!access.package) return res.status(402).json({ error: 'Эрх дууссан. Багц сонгон төлбөр төлнө үү.', access });
   if (access.package.dailyLimit - access.package.usedToday < 1) return res.status(429).json({ error: `Өнөөдрийн ${access.package.dailyLimit} ээлжит хичээлийн хязгаар дууссан. Маргааш дахин боловсруулна уу.`, access });
   if (access.package.remainingPages < 1) return res.status(429).json({ error: 'Багцын ээлжит хичээлийн эрх дууссан.', access });
+  // Платформын өдрийн нийт AI хязгаар (LESSON_DAILY_CAP) — өмнө нь зарлагдсан ч хэрэгжээгүй байсан
+  if (lessonDay !== ubDay()) { lessonDay = ubDay(); lessonCount = 0; }
+  if (lessonCount >= LESSON_DAILY_CAP) return res.status(503).json({ error: 'Өнөөдөр AI-ийн нийт хязгаар хүрлээ. Маргааш дахин оролдоно уу.' });
+  // Эрхийг AI дуудахаас ӨМНӨ атомаар нөөцөлнө; алдаа гарвал буцаана
+  const rsv = await q("UPDATE lesson_packages SET used_pages=used_pages+1 WHERE id=$1 AND status='active' AND used_pages<total_pages RETURNING id", [access.package.id]);
+  if (!rsv.rowCount) return res.status(429).json({ error: 'Багцын ээлжит хичээлийн эрх дууссан.', access });
+  lessonCount++;
+  let reservedOk = false;
+  try {
   const info = `Анги: ${inp.grade || '(заагаагүй)'}\nСудлагдахуун: ${inp.subject || '(заагаагүй — сурах бичгийн агуулгаас тодорхойл)'}\nНийт хугацаа: ${minutes} минут (алхмуудын минутын нийлбэр яг ${minutes} байна)\nХичээлийн сэдэв: ${inp.lessonTopic || '(өгөөгүй — сурах бичгээс тодорхойл)'}\nНэгжийн сэдэв: ${inp.unitTopic || '(өгөөгүй)'}\nСургалтын арга: ${inp.method || '(өгөөгүй — өөрөө сонго)'}\n` +
     (text ? `\nСурах бичгийн эх (багшийн оруулсан):\n${text}\n` : '') + (images.length ? `\nДараах ${images.length} зураг нь сурах бичгийн хуудас.` : '');
   const content = [{ type: 'text', text: info }, ...images.map(u => ({ type: 'image_url', image_url: { url: u, detail: 'high' } }))];
@@ -520,12 +569,15 @@ app.post('/api/lesson-plan', limit(30, 3600e3), express.json({ limit: '25mb' }),
   if (rev) { const dw = Array.isArray(raw.warnings) ? raw.warnings : []; raw = rev.plan; if (!Array.isArray(raw.warnings)) raw.warnings = dw; }
   const plan = lesson.sanitizePlan(raw, { totalMinutes: minutes, grade: inp.grade, subject: inp.subject || t(raw.subject, 60), lessonTopic: inp.lessonTopic, unitTopic: inp.unitTopic });
   if (lesson.allSteps(plan).length < 3) return res.status(502).json({ error: 'AI бүрэн төлөвлөгөө гаргаж чадсангүй. Дахин оролдоно уу.' });
-  await q('UPDATE lesson_packages SET used_pages=used_pages+$2 WHERE id=$1', [access.package.id, 1]);
   await q('INSERT INTO lesson_usage(user_id,package_id,source_pages,input_tokens,output_tokens,model,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)', [user.id, access.package.id, sourcePages, Number(data.usage?.prompt_tokens||0), Number(data.usage?.completion_tokens||0), LESSON_MODEL, Date.now()]);
   const warnings = (Array.isArray(raw.warnings) ? raw.warnings : []).slice(0, 5).map(w => t(w, 200)).filter(Boolean);
   if (images.length && !plan.textbookTasks.length) warnings.push('Зургаас дасгал, даалгавар илрээгүй. Хуудас тод, бүтэн орсон эсэхийг шалгаж, шаардлагатай бол эхийг «Сурах бичгийн эх» талбарт буулгана уу.');
   res.json({ plan, warnings, review: { done: !!rev, notes: reviewNotes, unsure }, usage: { sourcePages, inputTokens: Number(data.usage?.prompt_tokens||0) + Number(rev?.usage?.prompt_tokens||0), outputTokens: Number(data.usage?.completion_tokens||0) + Number(rev?.usage?.completion_tokens||0) }, access: await currentLessonPackage(user.id) });
-}));
+    reservedOk = true;
+  } finally {
+    if (!reservedOk) { lessonCount = Math.max(0, lessonCount - 1); await q('UPDATE lesson_packages SET used_pages=GREATEST(0,used_pages-1) WHERE id=$1', [access.package.id]).catch(() => {}); }
+  }
+}
 
 // ---- Анирын тэмдэглэл: админ бичиж/засаж, нийтэлсэн бичвэрийг сайт харуулна ----
 app.get('/api/diary', ah(async (req,res) => {
